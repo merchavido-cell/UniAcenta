@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UniAgenta — Global</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-2: #eef2f7;
+      --text: #182230;
+      --muted: #5a6a7e;
+      --primary: #2563eb;
+      --accent: #0f766e;
+      --danger: #dc2626;
+      --border: #d9e2ec;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", Arial, sans-serif;
+      min-height: 100vh;
+      padding-bottom: 96px;
+      line-height: 1.65;
+      font-size: 16px;
+    }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(255,255,255,0.95); backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .brand { font-size: 1.15rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 6px 11px; font-size: 0.88rem; font-weight: 600; }
+    select.lang-select { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; font-size: 0.92rem; font-weight: 600; }
+    .btn { border: 1px solid transparent; border-radius: 12px; padding: 10px 15px; font-size: 0.94rem; font-weight: 600; cursor: pointer; background: var(--surface-2); color: var(--text); }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-accent { background: var(--accent); color: #fff; }
+    .btn-ghost { background: var(--surface); border-color: var(--border); }
+    main { max-width: 820px; margin: 0 auto; padding: 24px 16px; }
+    .screen { display: none; }
+    .screen.active { display: block; }
+    .screen-title { font-size: 1.52rem; font-weight: 700; margin-bottom: 6px; }
+    .screen-sub { color: var(--muted); margin-bottom: 20px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; margin-bottom: 16px; }
+    .card-title { font-size: 1.08rem; font-weight: 700; margin-bottom: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input, textarea { width: 100%; background: #f9fbfd; color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; font-size: 0.96rem; font-family: inherit; }
+    textarea { min-height: 120px; resize: vertical; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; max-height: 220px; overflow-y: auto; }
+    .chip { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 7px 13px; font-size: 0.9rem; cursor: pointer; }
+    .chip.selected { border-color: var(--accent); background: #e6f4f1; color: var(--accent); font-weight: 600; }
+    .list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .list-item { background: #f9fbfd; border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+    .status-line { margin-top: 12px; font-size: 0.94rem; color: var(--accent); min-height: 22px; font-weight: 600; }
+    .chat-log { background: #f9fbfd; border: 1px solid var(--border); border-radius: 14px; padding: 16px; height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+    .bubble { max-width: 84%; padding: 12px 14px; border-radius: 14px; white-space: pre-wrap; }
+    .bubble.user { background: var(--primary); color: #fff; align-self: flex-start; }
+    .bubble.ai { background: var(--surface-2); align-self: flex-end; }
+    .progress-bar { height: 10px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin-bottom: 18px; }
+    .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.25s ease; }
+    .q-text { font-size: 1.16rem; font-weight: 700; margin-bottom: 16px; }
+    .options { display: flex; flex-direction: column; gap: 10px; }
+    .opt { background: #f9fbfd; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; font-size: 0.98rem; cursor: pointer; text-align: start; }
+    .opt.right { border-color: var(--accent); background: #e6f4f1; color: var(--accent); font-weight: 600; }
+    .opt.wrong { border-color: var(--danger); background: #fef2f2; color: var(--danger); }
+    .feedback { margin-top: 16px; padding: 14px; border-radius: 12px; display: none; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .feedback.show { display: flex; background: var(--surface-2); }
+    .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--border); display: flex; justify-content: center; padding: 8px; z-index: 20; }
+    .nav-inner { width: 100%; max-width: 560px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .nav-btn { background: transparent; border: none; color: var(--muted); padding: 8px; border-radius: 12px; font-size: 0.92rem; font-weight: 700; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+    .nav-btn.active { background: #eff6ff; color: var(--primary); }
+    .modal { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .modal.open { display: flex; }
+    .modal-box { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; max-width: 450px; width: 100%; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+    .consent-list { background: #f9fbfd; border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">🎓 UniAgenta</div>
+    <div class="header-actions">
+      <select id="lang-select" class="lang-select" onchange="setLanguage(this.value)">
+        <option value="he">עברית</option>
+        <option value="en">English</option>
+      </select>
+      <div class="pill">🔥 <span id="streak">0</span></div>
+      <div class="pill">⚡ <span id="xp">0</span></div>
+      <button class="btn btn-primary" id="account-btn" onclick="openConsentModal()">התחבר לחשבון</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="screen-home" class="screen active">
+      <h1 class="screen-title">איפה אתה לומד?</h1>
+      <p class="screen-sub">התחבר עם Google והפעל את UniAgenta עם חיפוש Google חי.</p>
+      <div class="card">
+        <div class="card-title">בחר פלטפורמת לימודים</div>
+        <div class="chips" id="preset-chips"></div>
+        <div class="list" id="platforms-list"></div>
+        <div class="status-line" id="sync-status"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">חומר לימוד</div>
+        <input id="unit-title" placeholder="שם הקורס או הנושא" style="margin-bottom: 10px;">
+        <textarea id="unit-content" placeholder="הדבק כאן סיכומים או מטלות..."></textarea>
+        <div class="row" style="margin-top: 12px;">
+          <button class="btn btn-accent" onclick="saveAndPractice()">התחל לתרגל</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-ai" class="screen">
+      <h1 class="screen-title">עוזר אישי</h1>
+      <div class="card">
+        <div class="row">
+          <input id="goal-input" placeholder="למשל: הכן תוכנית לימוד למבחן">
+          <button class="btn btn-accent" onclick="runAgent()">הפעל</button>
+        </div>
+        <div class="status-line" id="agent-log"></div>
+      </div>
+      <div class="chat-log" id="chat-log"></div>
+      <div class="row">
+        <input id="chat-input" placeholder="שאל שאלה..." onkeydown="if(event.key==='Enter') sendChat()">
+        <button class="btn btn-primary" onclick="sendChat()">שלח</button>
+      </div>
+    </section>
+
+    <section id="screen-practice" class="screen">
+      <h1 class="screen-title">תרגול</h1>
+      <p class="screen-sub" id="practice-unit"></p>
+      <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="card">
+        <div id="practice-empty" class="muted">אין חידון פעיל. שמור חומר במסך הבית והתחל לתרגל.</div>
+        <div id="practice-loading" style="display:none;" class="muted">מכין שאלות...</div>
+        <div id="practice-box" style="display:none;">
+          <div class="q-text" id="q-text"></div>
+          <div class="options" id="q-options"></div>
+          <div class="feedback" id="q-feedback">
+            <div><strong id="fb-title"></strong><div class="muted" id="fb-text"></div></div>
+            <button class="btn btn-accent" onclick="nextQuestion()">הבא</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <div class="nav-inner">
+      <button class="nav-btn active" id="nav-home" onclick="go('home')"><span>📍</span><span>המקום שלי</span></button>
+      <button class="nav-btn" id="nav-ai" onclick="go('ai')"><span>🤖</span><span>עוזר</span></button>
+      <button class="nav-btn" id="nav-practice" onclick="go('practice')"><span>🎯</span><span>תרגול</span></button>
+    </div>
+  </nav>
+
+  <div class="modal" id="consent-modal">
+    <div class="modal-box">
+      <div class="card-title">אישור גישה לחשבון UniAgenta</div>
+      <div class="consent-list">
+        <div>✓ קריאת קורסים ומטלות</div>
+        <div>✓ יצירת סיכומים ושאלות תרגול</div>
+        <div>✕ לא משנה ציונים ולא שומר סיסמאות</div>
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn btn-ghost" onclick="closeConsentModal()">ביטול</button>
+        <button class="btn btn-primary" onclick="approveAccountAccess()">התחבר עם Google</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const BACKEND_BASE = '/api';
+    const PRESETS = [
+      { name: 'Google Classroom', provider: 'google', url: 'https://classroom.google.com' },
+      { name: 'Moodle', provider: 'moodle', url: 'https://moodle.org' },
+      { name: 'Canvas LMS', provider: 'canvas', url: 'https://canvas.instructure.com' },
+      { name: 'Coursera', provider: 'coursera', url: 'https://www.coursera.org' },
+      { name: 'קמפוס IL', provider: 'campus', url: 'https://campus.gov.il' }
+    ];
+    const state = {
+      lang: 'he',
+      connected: false,
+      xp: +localStorage.getItem('ua_xp') || 0,
+      streak: +localStorage.getItem('ua_streak') || 0,
+      platforms: [],
+      activeContent: '',
+      questions: [],
+      qIdx: 0,
+      answered: false
+    };
+    document.getElementById('xp').textContent = state.xp;
+    document.getElementById('streak').textContent = state.streak;
+
+    function go(tab) {
+      ['home', 'ai', 'practice'].forEach(t => {
+        document.getElementById('screen-' + t).classList.toggle('active', t === tab);
+        document.getElementById('nav-' + t).classList.toggle('active', t === tab);
+      });
+    }
+    function setLanguage(code) {
+      state.lang = code;
+      document.documentElement.lang = code;
+      document.documentElement.dir = code === 'he' ? 'rtl' : 'ltr';
+    }
+    function openConsentModal() { document.getElementById('consent-modal').classList.add('open'); }
+    function closeConsentModal() { document.getElementById('consent-modal').classList.remove('open'); }
+
+    async function approveAccountAccess() {
+      closeConsentModal();
+      try {
+        const res = await fetch(`${BACKEND_BASE}/auth/session`, { credentials: 'include' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.authUrl) {
+            window.open(data.authUrl, 'ua_oauth', 'width=520,height=680');
+            return;
+          }
+        }
+      } catch (_) {}
+      state.connected = true;
+      updateAccountUI();
+    }
+
+    function updateAccountUI() {
+      const btn = document.getElementById('account-btn');
+      btn.textContent = state.connected ? 'מחובר ✓' : 'התחבר לחשבון';
+      btn.className = state.connected ? 'btn btn-accent' : 'btn btn-primary';
+    }
+
+    function renderPresets() {
+      document.getElementById('preset-chips').innerHTML = PRESETS.map(p => {
+        const active = state.platforms.some(x => x.name === p.name);
+        return `<button class="chip ${active ? 'selected' : ''}" onclick="pickPreset('${p.name}')">${active ? '✓ ' : ''}${p.name}</button>`;
+      }).join('');
+    }
+    function pickPreset(name) {
+      const p = PRESETS.find(x => x.name === name);
+      if (p && !state.platforms.some(x => x.name === p.name)) {
+        state.platforms.unshift({ id: 'p_' + Date.now(), ...p });
+      }
+      renderPresets();
+      renderPlatforms();
+    }
+    function renderPlatforms() {
+      document.getElementById('platforms-list').innerHTML = state.platforms.map(p => `
+        <div class="list-item">
+          <strong>${p.name}</strong>
+          <button class="btn btn-accent" onclick="syncPlatform('${p.id}')">משוך חומר</button>
+        </div>
+      `).join('');
+    }
+
+    async function syncPlatform(id) {
+      const p = state.platforms.find(x => x.id === id);
+      if (!p) return;
+      const res = await fetch(`${BACKEND_BASE}/sync`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ provider: p.provider, name: p.name, url: p.url, lang: state.lang })
+      });
+      const data = res.ok ? await res.json() : {};
+      document.getElementById('unit-title').value = p.name;
+      document.getElementById('unit-content').value = data.content || `${p.name} — חומר לימוד`;
+      document.getElementById('sync-status').textContent = `החומר מ-${p.name} מוכן.`;
+    }
+
+    async function saveAndPractice() {
+      const content = document.getElementById('unit-content').value.trim();
+      if (!content) return;
+      const title = document.getElementById('unit-title').value.trim() || 'יחידת לימוד';
+      state.activeContent = content;
+      go('practice');
+      document.getElementById('practice-unit').textContent = title;
+      document.getElementById('practice-empty').style.display = 'none';
+      document.getElementById('practice-box').style.display = 'none';
+      document.getElementById('practice-loading').style.display = 'block';
+      const res = await fetch(`${BACKEND_BASE}/quiz`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ title, content, lang: state.lang })
+      });
+      const data = res.ok ? await res.json() : {};
+      state.questions = Array.isArray(data.questions) && data.questions.length ? data.questions : [
+        { q: `מה הנושא המרכזי ב-${title}?`, options: ['תשובה א', 'תשובה ב', 'תשובה ג', 'תשובה ד'], correct: 0, explanation: '' }
+      ];
+      state.qIdx = 0;
+      document.getElementById('practice-loading').style.display = 'none';
+      document.getElementById('practice-box').style.display = 'block';
+      renderQ();
+    }
+
+    function renderQ() {
+      state.answered = false;
+      const q = state.questions[state.qIdx];
+      document.getElementById('progress-fill').style.width = ((state.qIdx / state.questions.length) * 100) + '%';
+      document.getElementById('q-text').textContent = q.q;
+      document.getElementById('q-feedback').classList.remove('show');
+      document.getElementById('q-options').innerHTML = q.options.map((o, i) => `<button class="opt" onclick="answerQ(${i})">${o}</button>`).join('');
+    }
+    function answerQ(i) {
+      if (state.answered) return;
+      state.answered = true;
+      const q = state.questions[state.qIdx];
+      [...document.querySelectorAll('.opt')].forEach((b, idx) => {
+        b.disabled = true;
+        if (idx === q.correct) b.classList.add('right');
+        else if (idx === i) b.classList.add('wrong');
+      });
+      if (i === q.correct) {
+        state.xp += 15;
+        localStorage.setItem('ua_xp', state.xp);
+        document.getElementById('xp').textContent = state.xp;
+        document.getElementById('fb-title').textContent = 'מעולה! +15';
+      } else {
+        document.getElementById('fb-title').textContent = 'לא בדיוק';
+      }
+      document.getElementById('fb-text').textContent = q.explanation || '';
+      document.getElementById('q-feedback').classList.add('show');
+    }
+    function nextQuestion() {
+      state.qIdx++;
+      if (state.qIdx >= state.questions.length) {
+        state.streak += 1;
+        localStorage.setItem('ua_streak', state.streak);
+        document.getElementById('streak').textContent = state.streak;
+        document.getElementById('progress-fill').style.width = '100%';
+        document.getElementById('q-text').textContent = 'סיימת את התרגול!';
+        document.getElementById('q-options').innerHTML = `<button class="btn btn-primary" onclick="go('home')">חזרה למקום שלי</button>`;
+        document.getElementById('q-feedback').classList.remove('show');
+      } else renderQ();
+    }
+
+    async function sendChat() {
+      const inp = document.getElementById('chat-input');
+      const txt = inp.value.trim();
+      if (!txt) return;
+      inp.value = '';
+      const log = document.getElementById('chat-log');
+      log.innerHTML += `<div class="bubble user">${txt}</div>`;
+      const id = 'ai_' + Date.now();
+      log.innerHTML += `<div class="bubble ai" id="${id}">חושב...</div>`;
+      const res = await fetch(`${BACKEND_BASE}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ question: txt, content: state.activeContent, lang: state.lang })
+      });
+      const data = res.ok ? await res.json() : {};
+      document.getElementById(id).textContent = data.reply || 'שגיאה בתקשורת עם השרת.';
+    }
+
+    async function runAgent() {
+      const goal = document.getElementById('goal-input').value.trim();
+      if (!goal) return;
+      document.getElementById('agent-log').textContent = 'מכין תוכנית...';
+      const res = await fetch(`${BACKEND_BASE}/plan`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ goal, content: state.activeContent, lang: state.lang })
+      });
+      const data = res.ok ? await res.json() : {};
+      document.getElementById('agent-log').textContent = data.plan || 'לא התקבלה תוכנית.';
+    }
+
+    window.addEventListener('message', (e) => {
+      if (e.data && (e.data.type === 'UA_AUTH_OK' || e.data.type === 'SA_AUTH_OK')) {
+        state.connected = true;
+        updateAccountUI();
+        document.getElementById('sync-status').textContent = 'החשבון חובר בהצלחה.';
+      }
+    });
+
+    renderPresets();
+  </script>
+</body>
+</html>
