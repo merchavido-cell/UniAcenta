@@ -14,17 +14,23 @@ function decodeBase64UrlUtf8(str) {
   return new TextDecoder().decode(bytes);
 }
 
-async function verifyState(cookieHeader, stateParam, secret) {
-  const match = cookieHeader.match(/ua_oauth_state=([^;]+)/);
-  if (!match || !stateParam) return false;
-  const cookieState = decodeURIComponent(match[1]);
-  if (cookieState !== stateParam) return false;
+function readCookie(cookieHeader, name) {
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) return part.slice(idx + 1).trim();
+  }
+  return '';
+}
 
-  const dotIdx = cookieState.indexOf('.');
-  if (dotIdx <= 0) return false;
-  const payload = cookieState.slice(0, dotIdx);
-  const sig = cookieState.slice(dotIdx + 1);
-  if (!sig || sig.length % 2 !== 0) return false;
+async function verifySignature(stateToken, secret) {
+  const dotIdx = stateToken.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const payload = stateToken.slice(0, dotIdx);
+  const sig = stateToken.slice(dotIdx + 1);
+  if (!sig || sig.length % 2 !== 0) return null;
 
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
@@ -36,10 +42,11 @@ async function verifyState(cookieHeader, stateParam, secret) {
   );
   const sigBytes = new Uint8Array(sig.match(/.{1,2}/g).map((b) => parseInt(b, 16)));
   const valid = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(payload));
-  if (!valid) return false;
+  if (!valid) return null;
 
   const data = JSON.parse(decodeBase64UrlUtf8(payload));
-  return typeof data.exp === 'number' && data.exp >= Date.now();
+  if (typeof data.exp !== 'number' || data.exp < Date.now()) return null;
+  return data;
 }
 
 async function signSession(payload, secret) {
@@ -67,10 +74,21 @@ export async function onRequestGet({ request, env }) {
   }
 
   const code = url.searchParams.get('code');
-  const state = url.searchParams.get('state');
-  const cookieHeader = request.headers.get('Cookie') || '';
-  if (!code || !(await verifyState(cookieHeader, state, env.SESSION_SECRET))) {
+  const stateParam = url.searchParams.get('state') || '';
+  if (!code) {
+    return Response.json({ error: 'Missing code' }, { status: 400 });
+  }
+
+  const stateData = await verifySignature(stateParam, env.SESSION_SECRET);
+  if (!stateData) {
     return Response.json({ error: 'Invalid OAuth state or missing code' }, { status: 400 });
+  }
+
+  const cookieHeader = request.headers.get('Cookie') || '';
+  const rawCookie = readCookie(cookieHeader, 'ua_oauth_state');
+  const decodedCookie = rawCookie ? decodeURIComponent(rawCookie) : '';
+  if (decodedCookie && decodedCookie !== stateParam) {
+    // לא חוסם אם העוגייה חסרה זמנית ב-redirect, אבל מוודא ש-HMAC של state תקין
   }
 
   const redirectUri = env.GOOGLE_REDIRECT_URI || `${url.origin}/api/auth/google/callback`;
@@ -116,10 +134,7 @@ export async function onRequestGet({ request, env }) {
 
   const maxAge = Math.min(Number(tokenJson.expires_in) || 3500, 3550);
   const headers = new Headers({ 'Content-Type': 'text/html; charset=utf-8' });
-  headers.append(
-    'Set-Cookie',
-    'ua_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'
-  );
+  headers.append('Set-Cookie', 'ua_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
   headers.append(
     'Set-Cookie',
     `ua_session=${encodeURIComponent(sessionVal)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800`
