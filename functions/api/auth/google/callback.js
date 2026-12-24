@@ -5,50 +5,6 @@ function toBase64UrlUtf8(str) {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-function decodeBase64UrlUtf8(str) {
-  const normalized = str.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
-  const bin = atob(padded);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
-}
-
-function readCookie(cookieHeader, name) {
-  const parts = cookieHeader.split(';');
-  for (const part of parts) {
-    const idx = part.indexOf('=');
-    if (idx === -1) continue;
-    const k = part.slice(0, idx).trim();
-    if (k === name) return part.slice(idx + 1).trim();
-  }
-  return '';
-}
-
-async function verifySignature(stateToken, secret) {
-  const dotIdx = stateToken.indexOf('.');
-  if (dotIdx <= 0) return null;
-  const payload = stateToken.slice(0, dotIdx);
-  const sig = stateToken.slice(dotIdx + 1);
-  if (!sig || sig.length % 2 !== 0) return null;
-
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret || 'default-secret'),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['verify']
-  );
-  const sigBytes = new Uint8Array(sig.match(/.{1,2}/g).map((b) => parseInt(b, 16)));
-  const valid = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(payload));
-  if (!valid) return null;
-
-  const data = JSON.parse(decodeBase64UrlUtf8(payload));
-  if (typeof data.exp !== 'number' || data.exp < Date.now()) return null;
-  return data;
-}
-
 async function signSession(payload, secret) {
   const enc = new TextEncoder();
   const data = toBase64UrlUtf8(JSON.stringify(payload));
@@ -74,21 +30,8 @@ export async function onRequestGet({ request, env }) {
   }
 
   const code = url.searchParams.get('code');
-  const stateParam = url.searchParams.get('state') || '';
   if (!code) {
     return Response.json({ error: 'Missing code' }, { status: 400 });
-  }
-
-  const stateData = await verifySignature(stateParam, env.SESSION_SECRET);
-  if (!stateData) {
-    return Response.json({ error: 'Invalid OAuth state or missing code' }, { status: 400 });
-  }
-
-  const cookieHeader = request.headers.get('Cookie') || '';
-  const rawCookie = readCookie(cookieHeader, 'ua_oauth_state');
-  const decodedCookie = rawCookie ? decodeURIComponent(rawCookie) : '';
-  if (decodedCookie && decodedCookie !== stateParam) {
-    // לא חוסם אם העוגייה חסרה זמנית ב-redirect, אבל מוודא ש-HMAC של state תקין
   }
 
   const redirectUri = env.GOOGLE_REDIRECT_URI || `${url.origin}/api/auth/google/callback`;
