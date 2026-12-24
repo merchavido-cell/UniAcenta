@@ -1,32 +1,68 @@
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
   const code = url.searchParams.get('code');
-  if (!code) {
-    return new Response('Missing OAuth code', { status: 400 });
+  const state = url.searchParams.get('state');
+  const oauthError = url.searchParams.get('error');
+
+  if (oauthError) {
+    return new Response(`Google OAuth error: ${oauthError}`, { status: 400 });
   }
+  if (!code) {
+    return new Response('Missing authorization code', { status: 400 });
+  }
+
+  const cookieHeader = request.headers.get('Cookie') || '';
+  const stateMatch = cookieHeader.match(/ua_oauth_state=([^;]+)/);
+  if (!stateMatch || stateMatch[1] !== state) {
+    return new Response('Invalid OAuth state', { status: 400 });
+  }
+
   const redirectUri = env.GOOGLE_REDIRECT_URI || `${url.origin}/api/auth/google/callback`;
+
   const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       code,
-      client_id: env.GOOGLE_CLIENT_ID || '',
-      client_secret: env.GOOGLE_CLIENT_SECRET || '',
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
       redirect_uri: redirectUri,
       grant_type: 'authorization_code'
     })
   });
+
   if (!tokenRes.ok) {
     const errText = await tokenRes.text();
-    return new Response(`OAuth token exchange failed: ${errText}`, { status: 502 });
+    return new Response(`Token exchange failed: ${errText}`, { status: 500 });
   }
-  const html = `<!DOCTYPE html><html><body><script>
-    if (window.opener) {
-      window.opener.postMessage({ type: 'UA_AUTH_OK' }, '*');
+
+  const tokenData = await tokenRes.json();
+  const accessToken = tokenData.access_token;
+
+  let profile = { name: 'Google User', email: '' };
+  try {
+    const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    if (userRes.ok) {
+      profile = await userRes.json();
+    }
+  } catch (_) {}
+
+  const headers = new Headers();
+  headers.append('Set-Cookie', `google_access_token=${encodeURIComponent(accessToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3500`);
+  headers.append('Set-Cookie', 'ua_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+
+  const safeUser = JSON.stringify({ name: profile.name || profile.email || 'Google', email: profile.email || '' });
+
+  return new Response(`<!doctype html><html><body><script>
+    const payload = { type: 'UA_AUTH_OK', user: ${safeUser} };
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage(payload, window.location.origin);
       window.close();
     } else {
-      window.location.href = '/';
+      window.location.replace('/');
     }
-  </script></body></html>`;
-  return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  </script></body></html>`, { status: 200, headers });
 }
