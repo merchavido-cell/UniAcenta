@@ -10,7 +10,7 @@ function decodeBase64UrlUtf8(str) {
 export async function onRequestGet({ request, env }) {
   const cookieHeader = request.headers.get('Cookie') || '';
   const match = cookieHeader.match(/ua_session=([^;]+)/);
-  if (!match) return Response.json({ authenticated: false });
+  if (!match || !env.SESSION_SECRET) return Response.json({ authenticated: false });
 
   try {
     const rawCookie = decodeURIComponent(match[1]);
@@ -24,7 +24,7 @@ export async function onRequestGet({ request, env }) {
     const enc = new TextEncoder();
     const key = await crypto.subtle.importKey(
       'raw',
-      enc.encode(env.SESSION_SECRET || 'default-secret'),
+      enc.encode(env.SESSION_SECRET),
       { name: 'HMAC', hash: 'SHA-256' },
       false,
       ['verify']
