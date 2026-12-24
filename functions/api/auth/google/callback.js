@@ -1,7 +1,28 @@
+function toBase64Url(str) {
+  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
 function decodePayloadBase64(str) {
   const normalized = str.replace(/-/g, '+').replace(/_/g, '/');
   const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
   return JSON.parse(atob(padded));
+}
+
+async function signValue(payloadObj, secret) {
+  const enc = new TextEncoder();
+  const data = toBase64Url(JSON.stringify(payloadObj));
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret || 'default-secret'),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(data));
+  const sig = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `${data}.${sig}`;
 }
 
 async function verifySignedState(state, secret) {
@@ -91,9 +112,10 @@ export async function onRequestGet({ request, env }) {
   }
 
   const tokenData = await tokenRes.json();
-  const accessToken = tokenData.access_token;
+  const accessToken = tokenData.access_token || '';
+  const refreshToken = tokenData.refresh_token || '';
 
-  let profile = { id: '', name: 'Google User', email: '' };
+  let profile = { id: '', name: 'Google User', email: '', picture: '' };
   if (accessToken) {
     try {
       const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
@@ -105,24 +127,60 @@ export async function onRequestGet({ request, env }) {
     } catch (_) {}
   }
 
-  if (env.USERS_KV && profile.email) {
-    const key = `user:${profile.email.toLowerCase()}`;
-    const existingRaw = await env.USERS_KV.get(key);
-    const existing = existingRaw ? JSON.parse(existingRaw) : {};
+  const userEmail = (profile.email || '').toLowerCase();
+  const userObj = {
+    id: profile.id || userEmail || crypto.randomUUID(),
+    email: profile.email || '',
+    name: profile.name || profile.email || 'Google User',
+    picture: profile.picture || '',
+    provider: 'google'
+  };
+
+  const sessionId = crypto.randomUUID();
+  const sessionMaxAge = 30 * 24 * 60 * 60; // 30 days
+  const signedSession = await signValue(
+    {
+      sid: sessionId,
+      email: userObj.email,
+      name: userObj.name,
+      exp: Date.now() + sessionMaxAge * 1000
+    },
+    env.SESSION_SECRET
+  );
+
+  if (env.USERS_KV) {
+    if (userEmail) {
+      const userKey = `user:${userEmail}`;
+      const existingRaw = await env.USERS_KV.get(userKey);
+      const existing = existingRaw ? JSON.parse(existingRaw) : {};
+      await env.USERS_KV.put(
+        userKey,
+        JSON.stringify({
+          ...existing,
+          ...userObj,
+          googleAccessToken: accessToken || existing.googleAccessToken || '',
+          googleRefreshToken: refreshToken || existing.googleRefreshToken || '',
+          updatedAt: new Date().toISOString()
+        })
+      );
+    }
+
     await env.USERS_KV.put(
-      key,
+      `session:${sessionId}`,
       JSON.stringify({
-        ...existing,
-        email: profile.email,
-        name: profile.name || existing.name || 'Google User',
-        googleId: profile.id || existing.googleId || '',
-        provider: existing.provider || 'google',
-        updatedAt: new Date().toISOString()
-      })
+        user: userObj,
+        googleAccessToken: accessToken,
+        createdAt: new Date().toISOString()
+      }),
+      { expirationTtl: sessionMaxAge }
     );
   }
 
   const headers = new Headers();
+  headers.append(
+    'Set-Cookie',
+    `ua_session=${encodeURIComponent(signedSession)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${sessionMaxAge}`
+  );
   if (accessToken) {
     headers.append(
       'Set-Cookie',
@@ -135,10 +193,7 @@ export async function onRequestGet({ request, env }) {
   );
   headers.set('Content-Type', 'text/html; charset=utf-8');
 
-  const safeUser = JSON.stringify({
-    name: profile.name || profile.email || 'Google',
-    email: profile.email || ''
-  });
+  const safeUser = JSON.stringify(userObj);
 
   return new Response(
     `<!doctype html><html><body><script>
