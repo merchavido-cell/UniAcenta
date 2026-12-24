@@ -59,7 +59,46 @@ async function getTokenScopes(token) {
   }
 }
 
+async function getList(token, path, key) {
+  const res = await fetch(`https://classroom.googleapis.com/v1/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) return null;
+  return (await res.json())[key] || [];
+}
+
+const day = (d) => (d ? `${d.day}/${d.month}/${d.year}` : 'ללא תאריך');
+
+async function buildStudyText(token, courses) {
+  let missing = false;
+  // at most 8 courses, to stay under the Workers subrequest limit
+  const parts = await Promise.all(courses.slice(0, 8).map(async (c) => {
+    const base = `courses/${c.id}`;
+    const results = await Promise.all([
+      getList(token, `${base}/courseWork?pageSize=20&orderBy=updateTime%20desc`, 'courseWork'),
+      getList(token, `${base}/courseWork/-/studentSubmissions?userId=me&pageSize=100`, 'studentSubmissions'),
+      getList(token, `${base}/announcements?pageSize=8`, 'announcements'),
+      getList(token, `${base}/courseWorkMaterials?pageSize=10`, 'courseWorkMaterial')
+    ]);
+    if (results.includes(null)) missing = true;
+    const [work, subs, news, materials] = results.map((r) => r || []);
+    const lines = [`## ${c.name}`];
+    for (const w of work) {
+      const sub = subs.find((x) => x.courseWorkId === w.id);
+      lines.push(`- מטלה: ${w.title} | להגשה: ${day(w.dueDate)} | מצב: ${sub?.state || '?'}${sub?.late ? ' (באיחור)' : ''}${sub?.assignedGrade != null ? ` | ציון: ${sub.assignedGrade}/${w.maxPoints}` : ''}`);
+      if (w.description) lines.push(`  ${w.description.slice(0, 500)}`);
+    }
+    for (const n of news) lines.push(`- הודעה: ${(n.text || '').slice(0, 400)}`);
+    for (const m of materials) lines.push(`- חומר: ${m.title} ${(m.description || '').slice(0, 300)}`);
+    return lines.join('\n');
+  }));
+  return { rawText: parts.join('\n\n').slice(0, 30000), missing };
+}
+
 export async function onRequestPost({ request, env }) {
+  const { provider } = await request.json().catch(() => ({}));
+  if (provider && provider !== 'google') {
+    return Response.json({ ok: false, error: 'אין עדיין חיבור אוטומטי לפלטפורמה הזו. אפשר להדביק את החומר ידנית.' });
+  }
+
   const cookieHeader = request.headers.get('Cookie') || '';
   const cookieToken = readCookie(cookieHeader, 'google_access_token');
   const email = await getSessionEmail(request, env);
@@ -100,7 +139,7 @@ export async function onRequestPost({ request, env }) {
     );
   }
 
-  const coursesRes = await fetch('https://classroom.googleapis.com/v1/courses?pageSize=50', {
+  const coursesRes = await fetch('https://classroom.googleapis.com/v1/courses?pageSize=50&courseStates=ACTIVE', {
     headers: { Authorization: `Bearer ${selectedToken}` }
   });
   const coursesJson = await coursesRes.json();
@@ -135,8 +174,12 @@ export async function onRequestPost({ request, env }) {
     );
   }
 
+  const { rawText, missing } = await buildStudyText(selectedToken, courses);
+
   return Response.json({
     ok: true,
+    rawText,
+    missingPermissions: missing,
     classroomConnected: true,
     coursesCount: courses.length,
     courses
