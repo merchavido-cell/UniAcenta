@@ -30,7 +30,23 @@ export async function onRequestGet({ request, env }) {
   const oauthError = url.searchParams.get('error');
 
   if (oauthError) {
-    return new Response(`Google OAuth error: ${oauthError}`, { status: 400 }); } if (!code) { return new Response('Missing authorization code', { status: 400 }); }  const cookieHeader = request.headers.get('Cookie') \vert{}\vert{} ''; const stateMatch = cookieHeader.match(/ua_oauth_state=([^;]+)/); const cookieState = stateMatch ? decodeURIComponent(stateMatch[1]) : ''; const validSigned = await verifySignedState(state, env.SESSION_SECRET); const validCookie = Boolean(cookieState && state && cookieState === state);  if (!validSigned && !validCookie) { return new Response('Invalid OAuth state', { status: 400 }); }  const redirectUri = env.GOOGLE_REDIRECT_URI \vert{}\vert{} `${url.origin}/api/auth/google/callback`;
+    return new Response(`Google OAuth error: ${oauthError}`, { status: 400 });
+  }
+  if (!code) {
+    return new Response('Missing authorization code', { status: 400 });
+  }
+
+  const cookieHeader = request.headers.get('Cookie') || '';
+  const stateMatch = cookieHeader.match(/ua_oauth_state=([^;]+)/);
+  const cookieState = stateMatch ? decodeURIComponent(stateMatch[1]) : '';
+  const validSigned = await verifySignedState(state, env.SESSION_SECRET);
+  const validCookie = Boolean(cookieState && state && cookieState === state);
+
+  if (!validSigned && !validCookie) {
+    return new Response('Invalid OAuth state', { status: 400 });
+  }
+
+  const redirectUri = env.GOOGLE_REDIRECT_URI || `${url.origin}/api/auth/google/callback`;
 
   const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -55,7 +71,18 @@ export async function onRequestGet({ request, env }) {
   let profile = { name: 'Google User', email: '' };
   try {
     const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-      headers: { Authorization: `Bearer ${accessToken}` } }); if (userRes.ok) { profile = await userRes.json(); } } catch (_) {}  const headers = new Headers(); if (accessToken) { headers.append( 'Set-Cookie', `google_access_token=${encodeURIComponent(accessToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3500`
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    if (userRes.ok) {
+      profile = await userRes.json();
+    }
+  } catch (_) {}
+
+  const headers = new Headers();
+  if (accessToken) {
+    headers.append(
+      'Set-Cookie',
+      `google_access_token=${encodeURIComponent(accessToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3500`
     );
   }
   headers.append('Set-Cookie', 'ua_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
@@ -68,4 +95,14 @@ export async function onRequestGet({ request, env }) {
 
   return new Response(
     `<!doctype html><html><body><script>
-      const payload = { type: 'UA_AUTH_OK', user: ${safeUser}
+      const payload = { type: 'UA_AUTH_OK', user: ${safeUser} };
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage(payload, window.location.origin);
+        window.close();
+      } else {
+        window.location.replace('/');
+      }
+    </script></body></html>`,
+    { status: 200, headers }
+  );
+}
