@@ -28,20 +28,26 @@ export async function onRequestGet({ request, env }) {
     return Response.json({ error: 'חסר GOOGLE_CLIENT_ID ב-Cloudflare Pages' }, { status: 500 });
   }
 
-  const origin = new URL(request.url).origin;
-  const redirectUri = env.GOOGLE_REDIRECT_URI || `${origin}/api/auth/google/callback`;
+  const url = new URL(request.url);
+  const classroomOnly = url.searchParams.get('mode') === 'classroom';
+  const redirectUri = env.GOOGLE_REDIRECT_URI || `${url.origin}/api/auth/google/callback`;
   const state = await signState(
-    { exp: Date.now() + 10 * 60 * 1000, n: crypto.randomUUID() },
+    { exp: Date.now() + 10 * 60 * 1000, n: crypto.randomUUID(), mode: classroomOnly ? 'classroom' : 'login' },
     env.SESSION_SECRET
   );
 
-  const scopes = [
-    'openid',
-    'email',
-    'profile',
-    'https://www.googleapis.com/auth/classroom.courses.readonly',
-    'https://www.googleapis.com/auth/classroom.coursework.me.readonly'
-  ].join(' ');
+  const scopes = classroomOnly
+    ? [
+        'https://www.googleapis.com/auth/classroom.courses.readonly',
+        'https://www.googleapis.com/auth/classroom.coursework.me.readonly'
+      ].join(' ')
+    : [
+        'openid',
+        'email',
+        'profile',
+        'https://www.googleapis.com/auth/classroom.courses.readonly',
+        'https://www.googleapis.com/auth/classroom.coursework.me.readonly'
+      ].join(' ');
 
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   authUrl.searchParams.set('client_id', clientId);
@@ -49,8 +55,7 @@ export async function onRequestGet({ request, env }) {
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('scope', scopes);
   authUrl.searchParams.set('access_type', 'online');
-  authUrl.searchParams.set('include_granted_scopes', 'true');
-  authUrl.searchParams.set('prompt', 'consent');
+  authUrl.searchParams.set('prompt', classroomOnly ? 'consent select_account' : 'consent');
   authUrl.searchParams.set('state', state);
 
   return new Response(null, {
