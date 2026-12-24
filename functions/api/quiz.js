@@ -1,16 +1,9 @@
-import { callGemini } from '../_gemini.js';
+import { gemini, handler } from './_shared.js';
 
-export async function onRequestPost({ request, env }) {
-  try {
-    const { title, content, lang } = await request.json();
-    const prompt = `Generate 3 multiple-choice study questions in language "${lang || 'he'}" about "${title}".
-Material: ${content || ''}
-Return JSON strictly in this format:
-{"questions":[{"q":"...","options":["...","...","...","..."],"correct":0,"explanation":"..."}]}`;
-    const raw = await callGemini(env, prompt, true, false);
-    const parsed = JSON.parse(raw);
-    return new Response(JSON.stringify(parsed), { headers: { 'Content-Type': 'application/json' } });
-  } catch (e) {
-    return new Response(JSON.stringify({ error: e.message }), { status: 500, headers: { 'Content-Type': 'application/json' } });
-  }
-}
+export const onRequestPost = handler('error', async (env, body, lang, material) => {
+  const text = await gemini(env, `Write 5 multiple-choice questions in ${lang} about the subject matter. Return JSON: {"questions":[{"q":"","options":["","","",""],"correct":0,"explanation":""}]}`,
+    `Title: ${body.title}\nMaterial:\n${material}`, true);
+  const questions = (JSON.parse(text).questions || []).filter((q) => q.q && Array.isArray(q.options) && q.options[q.correct] !== undefined);
+  if (!questions.length) throw new Error('לא נוצרו שאלות');
+  return { questions };
+});
