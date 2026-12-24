@@ -10,7 +10,7 @@ async function signSession(payload, secret) {
   const data = toBase64UrlUtf8(JSON.stringify(payload));
   const key = await crypto.subtle.importKey(
     'raw',
-    enc.encode(secret || 'default-secret'),
+    enc.encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign']
@@ -22,8 +22,53 @@ async function signSession(payload, secret) {
   return `${data}.${sig}`;
 }
 
+function readCookie(cookieHeader, name) {
+  for (const part of (cookieHeader || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx !== -1 && part.slice(0, idx).trim() === name) {
+      return part.slice(idx + 1).trim();
+    }
+  }
+  return '';
+}
+
+async function isValidState(request, state, secret) {
+  try {
+    const saved = decodeURIComponent(readCookie(request.headers.get('Cookie'), 'ua_oauth_state'));
+    if (!state || state !== saved) return false;
+
+    const [payload, sig] = state.split('.');
+    if (!payload || !/^[0-9a-f]{64}$/.test(sig || '')) return false;
+
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const sigBytes = new Uint8Array(sig.match(/.{2}/g).map((b) => parseInt(b, 16)));
+    if (!(await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(payload)))) return false;
+
+    // the state payload holds only ASCII, so atob is enough
+    const data = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    return data.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 export async function onRequestGet({ request, env }) {
+  if (!env.SESSION_SECRET) {
+    return Response.json({ error: 'Missing SESSION_SECRET' }, { status: 500 });
+  }
+
   const url = new URL(request.url);
+  if (!(await isValidState(request, url.searchParams.get('state'), env.SESSION_SECRET))) {
+    return Response.json({ error: 'Invalid or expired state, please sign in again' }, { status: 400 });
+  }
+
   const googleError = url.searchParams.get('error');
   if (googleError) {
     return Response.json({ error: `Google OAuth error: ${googleError}` }, { status: 400 });
@@ -56,7 +101,10 @@ export async function onRequestGet({ request, env }) {
     headers: { Authorization: `Bearer ${tokenJson.access_token}` }
   });
   const profile = await userRes.json();
-  const email = (profile.email || '').toLowerCase();
+  if (!userRes.ok || !profile.email) {
+    return Response.json({ error: 'Userinfo failed', details: profile }, { status: 400 });
+  }
+  const email = profile.email.toLowerCase();
   const name = profile.name || email;
 
   const grantedScope = String(tokenJson.scope || '');
@@ -107,7 +155,7 @@ export async function onRequestGet({ request, env }) {
   const html = `<!doctype html><script>
     const payload = ${JSON.stringify(messagePayload)};
     if (window.opener && !window.opener.closed) {
-      window.opener.postMessage(payload, '*');
+      window.opener.postMessage(payload, ${JSON.stringify(url.origin)});
       window.close();
     } else {
       location.replace(payload.type === 'UA_AUTH_OK' ? '/' : '/?classroom=optional');
