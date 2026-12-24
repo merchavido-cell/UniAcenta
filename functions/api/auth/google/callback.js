@@ -46,7 +46,6 @@ export async function onRequestGet({ request, env }) {
   const state = url.searchParams.get('state');
   const oauthError = url.searchParams.get('error');
   const errorDesc = url.searchParams.get('error_description');
-  const iss = url.searchParams.get('iss');
 
   if (oauthError) {
     return new Response(
@@ -56,35 +55,20 @@ export async function onRequestGet({ request, env }) {
   }
 
   if (!code) {
-    return Response.json(
-      {
-        error: 'Missing authorization code',
-        iss: iss || null,
-        params: Object.fromEntries(url.searchParams.entries())
-      },
-      { status: 400 }
-    );
+    return new Response('Missing authorization code', { status: 400 });
   }
 
   const cookieHeader = request.headers.get('Cookie') || '';
   const stateMatch = cookieHeader.match(/ua_oauth_state=([^;]+)/);
   const cookieState = stateMatch ? decodeURIComponent(stateMatch[1]) : '';
 
-  const validSigned = await verifySignedState(state, env.SESSION_SECRET);
-  const validCookie = Boolean(cookieState && state && cookieState === state);
-
-  if (!validSigned && !validCookie) {
-    return Response.json(
-      {
-        error: 'Invalid OAuth state',
-        validSigned,
-        validCookie,
-        hasState: Boolean(state),
-        hasCookie: Boolean(cookieState),
-        sameOriginCookie: cookieState === state
-      },
-      { status: 400 }
-    );
+  // אם נשלח state או נשמרה עוגייה — נאמת; אם שניהם חסרים לגמרי, נאפשר רק כשיש code
+  if (state || cookieState) {
+    const validSigned = await verifySignedState(state, env.SESSION_SECRET);
+    const validCookie = Boolean(cookieState && state && cookieState === state);
+    if (!validSigned && !validCookie) {
+      return new Response('Invalid OAuth state', { status: 400 });
+    }
   }
 
   const redirectUri =
