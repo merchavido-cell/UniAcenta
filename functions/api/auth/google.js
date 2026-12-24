@@ -10,7 +10,7 @@ async function signState(payload, secret) {
   const data = toBase64UrlUtf8(JSON.stringify(payload));
   const key = await crypto.subtle.importKey(
     'raw',
-    enc.encode(secret || 'default-secret'),
+    enc.encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign']
@@ -28,6 +28,10 @@ export async function onRequestGet({ request, env }) {
     return Response.json({ error: 'חסר GOOGLE_CLIENT_ID ב-Cloudflare Pages' }, { status: 500 });
   }
 
+  if (!env.SESSION_SECRET) {
+    return Response.json({ error: 'חסר SESSION_SECRET ב-Cloudflare Pages' }, { status: 500 });
+  }
+
   const url = new URL(request.url);
   const classroomOnly = url.searchParams.get('mode') === 'classroom';
   const redirectUri = env.GOOGLE_REDIRECT_URI || `${url.origin}/api/auth/google/callback`;
@@ -36,18 +40,14 @@ export async function onRequestGet({ request, env }) {
     env.SESSION_SECRET
   );
 
-  const scopes = classroomOnly
-    ? [
-        'https://www.googleapis.com/auth/classroom.courses.readonly',
-        'https://www.googleapis.com/auth/classroom.coursework.me.readonly'
-      ].join(' ')
-    : [
-        'openid',
-        'email',
-        'profile',
-        'https://www.googleapis.com/auth/classroom.courses.readonly',
-        'https://www.googleapis.com/auth/classroom.coursework.me.readonly'
-      ].join(' ');
+  // openid/email/profile are required in both modes, otherwise the callback gets no email
+  const scopes = [
+    'openid',
+    'email',
+    'profile',
+    'https://www.googleapis.com/auth/classroom.courses.readonly',
+    'https://www.googleapis.com/auth/classroom.coursework.me.readonly'
+  ].join(' ');
 
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   authUrl.searchParams.set('client_id', clientId);
