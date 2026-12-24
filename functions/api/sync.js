@@ -1,11 +1,66 @@
-export async function onRequestPost({ request }) {
+function decodeBase64UrlUtf8(str) {
+  const normalized = str.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+async function getSessionEmail(cookieHeader, env) {
+  const match = cookieHeader.match(/ua_session=([^;]+)/);
+  if (!match) return '';
+
+  try {
+    const rawCookie = decodeURIComponent(match[1]);
+    const dotIdx = rawCookie.indexOf('.');
+    if (dotIdx <= 0) return '';
+
+    const payload = rawCookie.slice(0, dotIdx);
+    const sig = rawCookie.slice(dotIdx + 1);
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(env.SESSION_SECRET || 'default-secret'),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const sigBytes = new Uint8Array(
+      sig.match(/.{1,2}/g).map((byte) => parseInt(byte, 16))
+    );
+    const valid = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(payload));
+    if (!valid) return '';
+
+    const data = JSON.parse(decodeBase64UrlUtf8(payload));
+    if (typeof data.exp !== 'number' || data.exp < Date.now()) return '';
+    return (data.email || '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+export async function onRequestPost({ request, env }) {
   try {
     const { provider, name, url } = await request.json();
     const cookieHeader = request.headers.get('Cookie') || '';
     const googleTokenMatch = cookieHeader.match(/google_access_token=([^;]+)/);
 
     if (provider === 'google') {
-      if (!googleTokenMatch) {
+      let token = googleTokenMatch ? decodeURIComponent(googleTokenMatch[1]) : '';
+
+      if (!token && env.USERS_KV) {
+        const email = await getSessionEmail(cookieHeader, env);
+        if (email) {
+          const rawUser = await env.USERS_KV.get(`user:${email}`);
+          if (rawUser) {
+            const userRecord = JSON.parse(rawUser);
+            token = userRecord.googleAccessToken || '';
+          }
+        }
+      }
+
+      if (!token) {
         return Response.json({
           ok: false,
           needsGoogleLink: true,
@@ -13,13 +68,16 @@ export async function onRequestPost({ request }) {
         }, { status: 401 });
       }
 
-      const token = decodeURIComponent(googleTokenMatch[1]);
-      const coursesRes = await fetch('https://classroom.googleapis.com/v1/courses?studentId=me&courseStates=ACTIVE', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const coursesRes = await fetch(
+        'https://classroom.googleapis.com/v1/courses?studentId=me&courseStates=ACTIVE',
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
 
       if (!coursesRes.ok) {
-        return Response.json({ error: 'פג תוקף החיבור ל-Google Classroom, נא לחבר מחדש' }, { status: 401 });
+        return Response.json(
+          { error: 'פג תוקף החיבור ל-Google Classroom, נא לחבר מחדש' },
+          { status: 401 }
+        );
       }
 
       const coursesData = await coursesRes.json();
