@@ -18,6 +18,8 @@ async function getSessionEmail(cookieHeader, env) {
 
     const payload = rawCookie.slice(0, dotIdx);
     const sig = rawCookie.slice(dotIdx + 1);
+    if (!sig || sig.length % 2 !== 0) return '';
+
     const enc = new TextEncoder();
     const key = await crypto.subtle.importKey(
       'raw',
@@ -29,7 +31,12 @@ async function getSessionEmail(cookieHeader, env) {
     const sigBytes = new Uint8Array(
       sig.match(/.{1,2}/g).map((byte) => parseInt(byte, 16))
     );
-    const valid = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(payload));
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      sigBytes,
+      enc.encode(payload)
+    );
     if (!valid) return '';
 
     const data = JSON.parse(decodeBase64UrlUtf8(payload));
@@ -48,24 +55,26 @@ export async function onRequestPost({ request, env }) {
 
     if (provider === 'google') {
       let token = googleTokenMatch ? decodeURIComponent(googleTokenMatch[1]) : '';
+      const sessionEmail = env.USERS_KV ? await getSessionEmail(cookieHeader, env) : '';
 
-      if (!token && env.USERS_KV) {
-        const email = await getSessionEmail(cookieHeader, env);
-        if (email) {
-          const rawUser = await env.USERS_KV.get(`user:${email}`);
-          if (rawUser) {
-            const userRecord = JSON.parse(rawUser);
-            token = userRecord.googleAccessToken || '';
-          }
+      if (!token && env.USERS_KV && sessionEmail) {
+        const rawUser = await env.USERS_KV.get(`user:${sessionEmail}`);
+        if (rawUser) {
+          const userRecord = JSON.parse(rawUser);
+          token = userRecord.googleAccessToken || '';
         }
       }
 
       if (!token) {
-        return Response.json({
-          ok: false,
-          needsGoogleLink: true,
-          error: 'כדי למשוך קורסים מ-Google Classroom יש לחבר חשבון Google, או להדביק חומר לימוד ידנית למטה.'
-        }, { status: 401 });
+        return Response.json(
+          {
+            ok: false,
+            needsGoogleLink: true,
+            error:
+              'כדי למשוך קורסים מ-Google Classroom יש לחבר חשבון Google, או להדביק חומר לימוד ידנית למטה.'
+          },
+          { status: 401 }
+        );
       }
 
       const coursesRes = await fetch(
@@ -74,14 +83,37 @@ export async function onRequestPost({ request, env }) {
       );
 
       if (!coursesRes.ok) {
-        return Response.json(
-          { error: 'פג תוקף החיבור ל-Google Classroom, נא לחבר מחדש' },
-          { status: 401 }
+        const googleErr = await coursesRes.text().catch(() => '');
+
+        if (env.USERS_KV && sessionEmail) {
+          const rawUser = await env.USERS_KV.get(`user:${sessionEmail}`);
+          if (rawUser) {
+            const userRecord = JSON.parse(rawUser);
+            delete userRecord.googleAccessToken;
+            await env.USERS_KV.put(`user:${sessionEmail}`, JSON.stringify(userRecord));
+          }
+        }
+
+        const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8' });
+        headers.append(
+          'Set-Cookie',
+          'google_access_token=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'
+        );
+
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            needsGoogleLink: true,
+            error: 'פג תוקף החיבור ל-Google Classroom, נא לחבר מחדש',
+            googleStatus: coursesRes.status,
+            googleDetails: googleErr.slice(0, 300)
+          }),
+          { status: 401, headers }
         );
       }
 
       const coursesData = await coursesRes.json();
-      const courses = (coursesData.courses || []).map(c => ({
+      const courses = (coursesData.courses || []).map((c) => ({
         id: c.id,
         title: c.name,
         section: c.section || '',
@@ -92,7 +124,7 @@ export async function onRequestPost({ request, env }) {
         ok: true,
         provider: 'Google Classroom',
         items: courses,
-        rawText: courses.map(c => `קורס: ${c.title} ${c.section}`).join('\n')
+        rawText: courses.map((c) => `קורס: ${c.title} ${c.section}`).join('\n')
       });
     }
 
@@ -103,6 +135,9 @@ export async function onRequestPost({ request, env }) {
       message: `הפלטפורמה ${name || provider} (${url || ''}) נבחרה. הדבק את הסילבוס או המטלות בתיבת הטקסט כדי להפעיל את העוזר.`
     });
   } catch (err) {
-    return Response.json({ error: err.message || 'שגיאה במשיכת הנתונים' }, { status: 500 });
+    return Response.json(
+      { error: err.message || 'שגיאה במשיכת הנתונים' },
+      { status: 500 }
+    );
   }
 }
