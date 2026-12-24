@@ -22,14 +22,14 @@ function decodeBase64UrlUtf8(str) {
 async function getSessionEmail(request, env) {
   const cookieHeader = request.headers.get('Cookie') || '';
   const sessionCookie = readCookie(cookieHeader, 'ua_session');
-  if (!sessionCookie || !sessionCookie.includes('.')) return '';
+  if (!env.SESSION_SECRET || !sessionCookie || !sessionCookie.includes('.')) return '';
   const [payload, sig] = sessionCookie.split('.');
   if (!payload || !sig || sig.length % 2 !== 0) return '';
 
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
     'raw',
-    enc.encode(env.SESSION_SECRET || 'default-secret'),
+    enc.encode(env.SESSION_SECRET),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['verify']
@@ -114,6 +114,7 @@ export async function onRequestPost({ request, env }) {
         classroomConnected: false,
         error: 'שגיאה במשיכת קורסים מ-Google Classroom',
         googleStatus: coursesRes.status,
+        googleError: coursesJson.error,
         grantedScopes,
         reauthUrl: '/api/auth/google?mode=classroom'
       },
