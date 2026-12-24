@@ -77,8 +77,7 @@ export async function onRequestPost({ request, env }) {
 
   for (const token of candidates) {
     const scopes = await getTokenScopes(token);
-    const hasClassroom = scopes.some((s) => s.includes('classroom.courses'));
-    if (hasClassroom) {
+    if (scopes.some((s) => s.includes('classroom.courses'))) {
       selectedToken = token;
       grantedScopes = scopes;
       break;
@@ -90,12 +89,14 @@ export async function onRequestPost({ request, env }) {
     return Response.json(
       {
         ok: false,
+        optional: true,
         needsGoogleLink: true,
-        error: 'חסרות הרשאות Classroom בטוקן הנוכחי',
+        classroomConnected: false,
+        error: 'Google Classroom לא מחובר כרגע — אפשר להמשיך לעבודה ידנית או לחבר פלטפורמה אחרת',
         grantedScopes,
-        reauthUrl: '/api/auth/google'
+        reauthUrl: '/api/auth/google?mode=classroom'
       },
-      { status: 403 }
+      { status: 200 }
     );
   }
 
@@ -108,29 +109,34 @@ export async function onRequestPost({ request, env }) {
     return Response.json(
       {
         ok: false,
+        optional: true,
         needsGoogleLink: coursesRes.status === 401 || coursesRes.status === 403,
+        classroomConnected: false,
         error: 'שגיאה במשיכת קורסים מ-Google Classroom',
         googleStatus: coursesRes.status,
-        googleDetails: JSON.stringify(coursesJson),
-        grantedScopes
+        grantedScopes,
+        reauthUrl: '/api/auth/google?mode=classroom'
       },
-      { status: coursesRes.status }
+      { status: 200 }
     );
   }
 
   const courses = coursesJson.courses || [];
   if (env.USERS_KV && email) {
-    const updated = {
-      ...(kvUser || { email }),
-      googleAccessToken: selectedToken,
-      googleScope: grantedScopes.join(' '),
-      lastCoursesSync: Date.now()
-    };
-    await env.USERS_KV.put(`user:${email}`, JSON.stringify(updated));
+    await env.USERS_KV.put(
+      `user:${email}`,
+      JSON.stringify({
+        ...(kvUser || { email }),
+        googleAccessToken: selectedToken,
+        googleScope: grantedScopes.join(' '),
+        lastCoursesSync: Date.now()
+      })
+    );
   }
 
   return Response.json({
     ok: true,
+    classroomConnected: true,
     coursesCount: courses.length,
     courses
   });
