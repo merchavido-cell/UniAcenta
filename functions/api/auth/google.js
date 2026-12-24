@@ -1,3 +1,18 @@
+async function signState(payload, secret) {
+  const enc = new TextEncoder();
+  const data = btoa(JSON.stringify(payload));
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret || 'default-secret'),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(data));
+  const sig = Array.from(new Uint8Array(sigBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  return `${data}.${sig}`;
+}
+
 export async function onRequestGet({ request, env }) {
   const clientId = env.GOOGLE_CLIENT_ID;
   if (!clientId) {
@@ -6,7 +21,7 @@ export async function onRequestGet({ request, env }) {
 
   const origin = new URL(request.url).origin;
   const redirectUri = env.GOOGLE_REDIRECT_URI || `${origin}/api/auth/google/callback`;
-  const state = crypto.randomUUID();
+  const state = await signState({ exp: Date.now() + 10 * 60 * 1000, n: crypto.randomUUID() }, env.SESSION_SECRET);
 
   const scopes = [
     'openid',
@@ -29,7 +44,7 @@ export async function onRequestGet({ request, env }) {
     status: 302,
     headers: {
       Location: authUrl.toString(),
-      'Set-Cookie': `ua_oauth_state=${state}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`
+      'Set-Cookie': `ua_oauth_state=${encodeURIComponent(state)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`
     }
   });
 }
