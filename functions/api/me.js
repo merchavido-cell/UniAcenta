@@ -29,9 +29,7 @@ export async function onRequestGet({ request, env }) {
       false,
       ['verify']
     );
-    const sigBytes = new Uint8Array(
-      sig.match(/.{1,2}/g).map((byte) => parseInt(byte, 16))
-    );
+    const sigBytes = new Uint8Array(sig.match(/.{1,2}/g).map((b) => parseInt(b, 16)));
     const valid = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(payload));
     if (!valid) return Response.json({ authenticated: false });
 
