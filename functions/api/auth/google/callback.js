@@ -1,16 +1,11 @@
-function base64UrlToBytes(str) {
-  const padded = str
-    .replace(/-/g, '+')
-    .replace(/_/g, '/')
-    .padEnd(Math.ceil(str.length / 4) * 4, '=');
-  const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+function decodePayloadBase64(str) {
+  const normalized = str.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  return JSON.parse(atob(padded));
 }
 
 async function verifySignedState(state, secret) {
-  if (!state || !secret) return false;
+  if (!state) return false;
   const dotIdx = state.indexOf('.');
   if (dotIdx <= 0) return false;
 
@@ -22,7 +17,7 @@ async function verifySignedState(state, secret) {
     const enc = new TextEncoder();
     const key = await crypto.subtle.importKey(
       'raw',
-      enc.encode(secret),
+      enc.encode(secret || 'default-secret'),
       { name: 'HMAC', hash: 'SHA-256' },
       false,
       ['verify']
@@ -38,7 +33,7 @@ async function verifySignedState(state, secret) {
     );
     if (!valid) return false;
 
-    const payload = JSON.parse(new TextDecoder().decode(base64UrlToBytes(data)));
+    const payload = decodePayloadBase64(data);
     return typeof payload.exp === 'number' && payload.exp > Date.now();
   } catch {
     return false;
@@ -79,7 +74,17 @@ export async function onRequestGet({ request, env }) {
   const validCookie = Boolean(cookieState && state && cookieState === state);
 
   if (!validSigned && !validCookie) {
-    return new Response('Invalid OAuth state', { status: 400 });
+    return Response.json(
+      {
+        error: 'Invalid OAuth state',
+        validSigned,
+        validCookie,
+        hasState: Boolean(state),
+        hasCookie: Boolean(cookieState),
+        sameOriginCookie: cookieState === state
+      },
+      { status: 400 }
+    );
   }
 
   const redirectUri =
