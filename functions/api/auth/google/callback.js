@@ -1,17 +1,71 @@
 async function verifySignedState(state, secret) {
   if (!state || !state.includes('.')) return false;
   const [data, sig] = state.split('.');
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret || 'default-secret'),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['verify']
-  );
-  const sigBytes = new Uint8Array(sig.match(/.{1,2}/g).map(b => parseInt(b, 16)));
-  const valid = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(data));
-  if (!valid) return false;
-  const parsed = JSON.parse(atob(data));
-  return typeof parsed.exp === 'number' && parsed.exp > Date.now();
+  if (!data || !sig) return false;
+
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(secret || 'default-secret'),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const sigBytes = new Uint8Array(sig.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
+    const valid = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(data));
+    if (!valid) return false;
+
+    const parsed = JSON.parse(atob(data));
+    return typeof parsed.exp === 'number' && parsed.exp > Date.now();
+  } catch {
+    return false;
+  }
 }
+
+export async function onRequestGet({ request, env }) {
+  const url = new URL(request.url);
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+  const oauthError = url.searchParams.get('error');
+
+  if (oauthError) {
+    return new Response(`Google OAuth error: ${oauthError}`, { status: 400 }); } if (!code) { return new Response('Missing authorization code', { status: 400 }); }  const cookieHeader = request.headers.get('Cookie') \vert{}\vert{} ''; const stateMatch = cookieHeader.match(/ua_oauth_state=([^;]+)/); const cookieState = stateMatch ? decodeURIComponent(stateMatch[1]) : ''; const validSigned = await verifySignedState(state, env.SESSION_SECRET); const validCookie = Boolean(cookieState && state && cookieState === state);  if (!validSigned && !validCookie) { return new Response('Invalid OAuth state', { status: 400 }); }  const redirectUri = env.GOOGLE_REDIRECT_URI \vert{}\vert{} `${url.origin}/api/auth/google/callback`;
+
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code,
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code'
+    })
+  });
+
+  if (!tokenRes.ok) {
+    const errText = await tokenRes.text();
+    return new Response(`Token exchange failed: ${errText}`, { status: 500 });
+  }
+
+  const tokenData = await tokenRes.json();
+  const accessToken = tokenData.access_token;
+
+  let profile = { name: 'Google User', email: '' };
+  try {
+    const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` } }); if (userRes.ok) { profile = await userRes.json(); } } catch (_) {}  const headers = new Headers(); if (accessToken) { headers.append( 'Set-Cookie', `google_access_token=${encodeURIComponent(accessToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3500`
+    );
+  }
+  headers.append('Set-Cookie', 'ua_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+
+  const safeUser = JSON.stringify({
+    name: profile.name || profile.email || 'Google',
+    email: profile.email || ''
+  });
+
+  return new Response(
+    `<!doctype html><html><body><script>
+      const payload = { type: 'UA_AUTH_OK', user: ${safeUser}
