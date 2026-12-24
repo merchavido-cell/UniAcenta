@@ -1,6 +1,13 @@
+function toBase64UrlUtf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
 async function signState(payload, secret) {
   const enc = new TextEncoder();
-  const data = btoa(JSON.stringify(payload));
+  const data = toBase64UrlUtf8(JSON.stringify(payload));
   const key = await crypto.subtle.importKey(
     'raw',
     enc.encode(secret || 'default-secret'),
@@ -9,7 +16,9 @@ async function signState(payload, secret) {
     ['sign']
   );
   const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(data));
-  const sig = Array.from(new Uint8Array(sigBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  const sig = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
   return `${data}.${sig}`;
 }
 
@@ -21,7 +30,10 @@ export async function onRequestGet({ request, env }) {
 
   const origin = new URL(request.url).origin;
   const redirectUri = env.GOOGLE_REDIRECT_URI || `${origin}/api/auth/google/callback`;
-  const state = await signState({ exp: Date.now() + 10 * 60 * 1000, n: crypto.randomUUID() }, env.SESSION_SECRET);
+  const state = await signState(
+    { exp: Date.now() + 10 * 60 * 1000, n: crypto.randomUUID() },
+    env.SESSION_SECRET
+  );
 
   const scopes = [
     'openid',
@@ -37,7 +49,8 @@ export async function onRequestGet({ request, env }) {
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('scope', scopes);
   authUrl.searchParams.set('access_type', 'online');
-  authUrl.searchParams.set('prompt', 'select_account consent');
+  authUrl.searchParams.set('include_granted_scopes', 'true');
+  authUrl.searchParams.set('prompt', 'consent');
   authUrl.searchParams.set('state', state);
 
   return new Response(null, {
