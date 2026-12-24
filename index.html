@@ -17,7 +17,7 @@
       --border: #d9e2ec;
       --radius: 16px;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       background: var(--bg);
       color: var(--text);
@@ -37,7 +37,7 @@
     .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .pill { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 6px 11px; font-size: 0.88rem; font-weight: 600; }
     select.lang-select { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; font-size: 0.92rem; font-weight: 600; }
-    .btn { border: 1px solid transparent; border-radius: 12px; padding: 10px 15px; font-size: 0.94rem; font-weight: 600; cursor: pointer; background: var(--surface-2); color: var(--text); }
+    .btn { border: 1px solid transparent; border-radius: 12px; padding: 10px 15px; font-size: 0.94rem; font-weight: 600; cursor: pointer; background: var(--surface-2); color: var(--text); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-accent { background: var(--accent); color: #fff; }
     .btn-ghost { background: var(--surface); border-color: var(--border); }
@@ -77,8 +77,13 @@
     .nav-btn.active { background: #eff6ff; color: var(--primary); }
     .modal { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
     .modal.open { display: flex; }
-    .modal-box { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; max-width: 450px; width: 100%; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
-    .consent-list { background: #f9fbfd; border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; }
+    .modal-box { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; max-width: 450px; width: 100%; padding: 24px; display: flex; flex-direction: column; gap: 14px; position: relative; }
+    .auth-tabs { display: flex; gap: 6px; background: var(--surface-2); padding: 4px; border-radius: 12px; }
+    .auth-tab { flex: 1; border: none; background: transparent; padding: 8px; border-radius: 9px; font-weight: 600; cursor: pointer; color: var(--muted); }
+    .auth-tab.active { background: var(--surface); color: var(--text); }
+    .auth-error { background: var(--danger-bg); color: var(--danger); border-radius: 10px; padding: 10px 12px; font-size: 0.9rem; display: none; }
+    .auth-divider { border-top: 1px solid var(--border); padding-top: 12px; text-align: center; font-size: 0.9rem; }
+    .close-btn { position: absolute; top: 14px; left: 14px; border: none; background: transparent; font-size: 1.15rem; color: var(--muted); cursor: pointer; }
   </style>
 </head>
 <body>
@@ -91,14 +96,14 @@
       </select>
       <div class="pill">🔥 <span id="streak">0</span></div>
       <div class="pill">⚡ <span id="xp">0</span></div>
-      <button class="btn btn-primary" id="account-btn" onclick="openConsentModal()">התחבר לחשבון</button>
+      <button class="btn btn-primary" id="account-btn" onclick="handleAccountButton()">התחבר לחשבון</button>
     </div>
   </header>
 
   <main>
     <section id="screen-home" class="screen active">
       <h1 class="screen-title">איפה אתה לומד?</h1>
-      <p class="screen-sub">התחבר עם Google והפעל את UniAgenta עם חיפוש Google חי.</p>
+      <p class="screen-sub">התחבר לחשבון UniAgenta, משוך חומר או הדבק סיכומים והפעל את העוזר.</p>
       <div class="card">
         <div class="card-title">בחר פלטפורמת לימודים</div>
         <div class="chips" id="preset-chips"></div>
@@ -158,17 +163,30 @@
     </div>
   </nav>
 
-  <div class="modal" id="consent-modal">
+  <!-- מודאל התחברות והרשמה עצמאית לאתר -->
+  <div class="modal" id="auth-modal">
     <div class="modal-box">
-      <div class="card-title">אישור גישה לחשבון UniAgenta</div>
-      <div class="consent-list">
-        <div>✓ קריאת קורסים ומטלות</div>
-        <div>✓ יצירת סיכומים ושאלות תרגול</div>
-        <div>✕ לא משנה ציונים ולא שומר סיסמאות</div>
+      <button type="button" class="close-btn" onclick="closeAuthModal()">✕</button>
+      <div>
+        <div class="card-title" id="auth-title" style="margin-bottom:4px;">התחברות ל-UniAgenta</div>
+        <div class="muted">חשבון עצמאי לאתר (ללא תלות ב-Google)</div>
       </div>
-      <div class="row" style="justify-content:flex-end;">
-        <button class="btn btn-ghost" onclick="closeConsentModal()">ביטול</button>
-        <button class="btn btn-primary" onclick="approveAccountAccess()">התחבר עם Google</button>
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" id="tab-login" onclick="switchAuthMode('login')">התחברות</button>
+        <button type="button" class="auth-tab" id="tab-register" onclick="switchAuthMode('register')">הרשמה</button>
+      </div>
+
+      <form id="auth-form" onsubmit="submitLocalAuth(event)" style="display:flex;flex-direction:column;gap:10px;">
+        <input id="auth-name" type="text" placeholder="שם מלא" style="display:none;">
+        <input id="auth-email" type="email" required placeholder="כתובת אימייל">
+        <input id="auth-password" type="password" required minlength="6" placeholder="סיסמה (לפחות 6 תווים)">
+        <div class="auth-error" id="auth-error"></div>
+        <button type="submit" class="btn btn-primary" id="auth-submit">היכנס לחשבון</button>
+      </form>
+
+      <div class="auth-divider">
+        <button type="button" class="btn btn-ghost" style="width:100%;" onclick="connectGoogleAccount()">חבר חשבון Google (ל-Classroom)</button>
       </div>
     </div>
   </div>
@@ -184,7 +202,8 @@
     ];
     const state = {
       lang: 'he',
-      connected: false,
+      user: null,
+      authMode: 'login',
       xp: +localStorage.getItem('ua_xp') || 0,
       streak: +localStorage.getItem('ua_streak') || 0,
       platforms: [],
@@ -207,11 +226,92 @@
       document.documentElement.lang = code;
       document.documentElement.dir = code === 'he' ? 'rtl' : 'ltr';
     }
-    function openConsentModal() { document.getElementById('consent-modal').classList.add('open'); }
-    function closeConsentModal() { document.getElementById('consent-modal').classList.remove('open'); }
 
-    async function approveAccountAccess() {
-      closeConsentModal();
+    function openAuthModal(mode = 'login') {
+      switchAuthMode(mode);
+      document.getElementById('auth-modal').classList.add('open');
+    }
+    function closeAuthModal() {
+      document.getElementById('auth-modal').classList.remove('open');
+    }
+    function switchAuthMode(mode) {
+      state.authMode = mode;
+      const isReg = mode === 'register';
+      document.getElementById('tab-login').classList.toggle('active', !isReg);
+      document.getElementById('tab-register').classList.toggle('active', isReg);
+      document.getElementById('auth-name').style.display = isReg ? 'block' : 'none';
+      document.getElementById('auth-title').textContent = isReg ? 'הרשמה ל-UniAgenta' : 'התחברות ל-UniAgenta';
+      document.getElementById('auth-submit').textContent = isReg ? 'צור חשבון' : 'היכנס לחשבון';
+      const err = document.getElementById('auth-error');
+      err.style.display = 'none';
+      err.textContent = '';
+    }
+
+    function updateAccountUI() {
+      const btn = document.getElementById('account-btn');
+      if (state.user) {
+        btn.textContent = `${state.user.name} · התנתק`;
+        btn.className = 'btn btn-accent';
+      } else {
+        btn.textContent = 'התחבר לחשבון';
+        btn.className = 'btn btn-primary';
+      }
+    }
+
+    async function handleAccountButton() {
+      if (state.user) {
+        await fetch(`${BACKEND_BASE}/auth/local`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ action: 'logout' })
+        });
+        state.user = null;
+        updateAccountUI();
+        return;
+      }
+      openAuthModal('login');
+    }
+
+    async function submitLocalAuth(e) {
+      e.preventDefault();
+      const errEl = document.getElementById('auth-error');
+      const submitBtn = document.getElementById('auth-submit');
+      errEl.style.display = 'none';
+      submitBtn.disabled = true;
+
+      try {
+        const res = await fetch(`${BACKEND_BASE}/auth/local`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            action: state.authMode,
+            name: document.getElementById('auth-name').value.trim(),
+            email: document.getElementById('auth-email').value.trim(),
+            password: document.getElementById('auth-password').value
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          errEl.textContent = data.error || 'שגיאה בהתחברות';
+          errEl.style.display = 'block';
+          return;
+        }
+        state.user = data.user;
+        updateAccountUI();
+        closeAuthModal();
+        document.getElementById('sync-status').textContent = `מחובר כ-${data.user.name}.`;
+      } catch (_) {
+        errEl.textContent = 'שגיאת תקשורת מול השרת';
+        errEl.style.display = 'block';
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    async function connectGoogleAccount() {
+      closeAuthModal();
       try {
         const res = await fetch(`${BACKEND_BASE}/auth/session`, { credentials: 'include' });
         if (res.ok) {
@@ -222,14 +322,7 @@
           }
         }
       } catch (_) {}
-      state.connected = true;
-      updateAccountUI();
-    }
-
-    function updateAccountUI() {
-      const btn = document.getElementById('account-btn');
-      btn.textContent = state.connected ? 'מחובר ✓' : 'התחבר לחשבון';
-      btn.className = state.connected ? 'btn btn-accent' : 'btn btn-primary';
+      window.location.href = `${BACKEND_BASE}/auth/google`;
     }
 
     function renderPresets() {
@@ -258,14 +351,21 @@
     async function syncPlatform(id) {
       const p = state.platforms.find(x => x.id === id);
       if (!p) return;
+      const statusEl = document.getElementById('sync-status');
+      statusEl.textContent = `מושך נתונים מ-${p.name}...`;
       const res = await fetch(`${BACKEND_BASE}/sync`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify({ provider: p.provider, name: p.name, url: p.url, lang: state.lang })
       });
-      const data = res.ok ? await res.json() : {};
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        statusEl.textContent = data.error || `שגיאה במשיכה מ-${p.name}.`;
+        return;
+      }
       document.getElementById('unit-title').value = p.name;
-      document.getElementById('unit-content').value = data.content || `${p.name} — חומר לימוד`;
-      document.getElementById('sync-status').textContent = `החומר מ-${p.name} מוכן.`;
+      const text = data.rawText || data.content || data.message || `${p.name} — חומר לימוד`;
+      document.getElementById('unit-content').value = text;
+      statusEl.textContent = `החומר מ-${p.name} מוכן.`;
     }
 
     async function saveAndPractice() {
@@ -364,11 +464,21 @@
 
     window.addEventListener('message', (e) => {
       if (e.data && (e.data.type === 'UA_AUTH_OK' || e.data.type === 'SA_AUTH_OK')) {
-        state.connected = true;
+        state.user = e.data.user || { name: 'Google' };
         updateAccountUI();
         document.getElementById('sync-status').textContent = 'החשבון חובר בהצלחה.';
       }
     });
+
+    fetch(`${BACKEND_BASE}/me`, { credentials: 'include' })
+      .then(r => r.json())
+      .then(data => {
+        if (data && data.authenticated && data.user) {
+          state.user = data.user;
+          updateAccountUI();
+        }
+      })
+      .catch(() => {});
 
     renderPresets();
   </script>
