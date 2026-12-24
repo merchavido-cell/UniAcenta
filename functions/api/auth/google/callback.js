@@ -88,8 +88,12 @@ export async function onRequestGet({ request, env }) {
   );
 
   const html = `<!doctype html><script>
-    if (window.opener) window.opener.postMessage({ type: 'UA_AUTH_OK' }, '*');
-    location.replace('/');
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({ type: 'UA_AUTH_OK' }, '*');
+      window.close();
+    } else {
+      location.replace('/');
+    }
   </script>`;
 
   return new Response(html, { status: 200, headers });
