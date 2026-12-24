@@ -50,12 +50,25 @@ export async function onRequestGet({ request, env }) {
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   const oauthError = url.searchParams.get('error');
+  const errorDesc = url.searchParams.get('error_description');
+  const iss = url.searchParams.get('iss');
 
   if (oauthError) {
-    return new Response(`Google OAuth error: ${oauthError}`, { status: 400 });
+    return new Response(
+      `Google OAuth error: ${oauthError}${errorDesc ? ` — ${errorDesc}` : ''}`,
+      { status: 400 }
+    );
   }
+
   if (!code) {
-    return new Response('Missing authorization code', { status: 400 });
+    return Response.json(
+      {
+        error: 'Missing authorization code',
+        iss: iss || null,
+        params: Object.fromEntries(url.searchParams.entries())
+      },
+      { status: 400 }
+    );
   }
 
   const cookieHeader = request.headers.get('Cookie') || '';
@@ -66,17 +79,7 @@ export async function onRequestGet({ request, env }) {
   const validCookie = Boolean(cookieState && state && cookieState === state);
 
   if (!validSigned && !validCookie) {
-    return Response.json(
-      {
-        error: 'Invalid OAuth state',
-        hasStateParam: Boolean(state),
-        stateHasDot: Boolean(state && state.includes('.')),
-        hasCookieState: Boolean(cookieState),
-        cookieMatchesState: Boolean(cookieState && state && cookieState === state),
-        hasSessionSecret: Boolean(env.SESSION_SECRET)
-      },
-      { status: 400 }
-    );
+    return new Response('Invalid OAuth state', { status: 400 });
   }
 
   const redirectUri =
