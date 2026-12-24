@@ -1,12 +1,6 @@
-import { callGemini } from '../_gemini.js';
+import { gemini, handler } from './_shared.js';
 
-export async function onRequestPost({ request, env }) {
-  try {
-    const { goal, content, lang } = await request.json();
-    const prompt = `Create a concise study plan in language "${lang || 'he'}" for goal: "${goal}".\nMaterial:\n${content || ''}`;
-    const plan = await callGemini(env, prompt, false, true);
-    return new Response(JSON.stringify({ plan }), { headers: { 'Content-Type': 'application/json' } });
-  } catch (e) {
-    return new Response(JSON.stringify({ error: e.message }), { status: 500, headers: { 'Content-Type': 'application/json' } });
-  }
-}
+export const onRequestPost = handler('plan', async (env, body, lang, material) => ({
+  plan: await gemini(env, `You are a study coach. Answer in ${lang}, plain text. Today is ${new Date().toISOString().slice(0, 10)}. First say what the data shows (overdue work, upcoming deadlines, grades, teacher announcements, weak topics), then give a prioritized study plan.`,
+    `Material:\n${material}\n\nGoal:\n${body.goal}`)
+}));
