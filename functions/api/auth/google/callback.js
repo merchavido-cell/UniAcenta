@@ -59,16 +59,8 @@ export async function onRequestGet({ request, env }) {
   const email = (profile.email || '').toLowerCase();
   const name = profile.name || email;
 
-  if (env.USERS_KV && email) {
-    const key = `user:${email}`;
-    const existing = JSON.parse((await env.USERS_KV.get(key)) || '{}');
-    existing.email = email;
-    existing.name = name;
-    existing.googleAccessToken = tokenJson.access_token;
-    existing.googleScope = tokenJson.scope || '';
-    existing.updatedAt = Date.now();
-    await env.USERS_KV.put(key, JSON.stringify(existing));
-  }
+  const grantedScope = String(tokenJson.scope || '');
+  const hasClassroomScope = grantedScope.includes('classroom.courses');
 
   const sessionVal = await signSession(
     { email, name, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 },
@@ -82,17 +74,43 @@ export async function onRequestGet({ request, env }) {
     'Set-Cookie',
     `ua_session=${encodeURIComponent(sessionVal)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800`
   );
-  headers.append(
-    'Set-Cookie',
-    `google_access_token=${encodeURIComponent(tokenJson.access_token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`
-  );
+
+  if (env.USERS_KV && email) {
+    const key = `user:${email}`;
+    const existing = JSON.parse((await env.USERS_KV.get(key)) || '{}');
+    existing.email = email;
+    existing.name = name;
+    existing.updatedAt = Date.now();
+    if (hasClassroomScope) {
+      existing.googleAccessToken = tokenJson.access_token;
+      existing.googleScope = grantedScope;
+    }
+    await env.USERS_KV.put(key, JSON.stringify(existing));
+  }
+
+  if (hasClassroomScope) {
+    headers.append(
+      'Set-Cookie',
+      `google_access_token=${encodeURIComponent(tokenJson.access_token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`
+    );
+  }
+
+  const messagePayload = hasClassroomScope
+    ? { type: 'UA_AUTH_OK', classroomConnected: true }
+    : {
+        type: 'UA_AUTH_MISSING_SCOPE',
+        classroomConnected: false,
+        grantedScope,
+        reauthUrl: '/api/auth/google?mode=classroom'
+      };
 
   const html = `<!doctype html><script>
+    const payload = ${JSON.stringify(messagePayload)};
     if (window.opener && !window.opener.closed) {
-      window.opener.postMessage({ type: 'UA_AUTH_OK' }, '*');
+      window.opener.postMessage(payload, '*');
       window.close();
     } else {
-      location.replace('/');
+      location.replace(payload.type === 'UA_AUTH_OK' ? '/' : '/?classroom=optional');
     }
   </script>`;
 
