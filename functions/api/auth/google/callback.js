@@ -1,23 +1,45 @@
+function base64UrlToBytes(str) {
+  const padded = str
+    .replace(/-/g, '+')
+    .replace(/_/g, '/')
+    .padEnd(Math.ceil(str.length / 4) * 4, '=');
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 async function verifySignedState(state, secret) {
-  if (!state || !state.includes('.')) return false;
-  const [data, sig] = state.split('.');
-  if (!data || !sig) return false;
+  if (!state || !secret) return false;
+  const dotIdx = state.indexOf('.');
+  if (dotIdx <= 0) return false;
+
+  const data = state.slice(0, dotIdx);
+  const sig = state.slice(dotIdx + 1);
+  if (!data || !sig || sig.length % 2 !== 0) return false;
 
   try {
     const enc = new TextEncoder();
     const key = await crypto.subtle.importKey(
       'raw',
-      enc.encode(secret || 'default-secret'),
+      enc.encode(secret),
       { name: 'HMAC', hash: 'SHA-256' },
       false,
       ['verify']
     );
-    const sigBytes = new Uint8Array(sig.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
-    const valid = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(data));
+    const sigBytes = new Uint8Array(
+      sig.match(/.{1,2}/g).map((b) => parseInt(b, 16))
+    );
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      sigBytes,
+      enc.encode(data)
+    );
     if (!valid) return false;
 
-    const parsed = JSON.parse(atob(data));
-    return typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlToBytes(data)));
+    return typeof payload.exp === 'number' && payload.exp > Date.now();
   } catch {
     return false;
   }
@@ -39,14 +61,26 @@ export async function onRequestGet({ request, env }) {
   const cookieHeader = request.headers.get('Cookie') || '';
   const stateMatch = cookieHeader.match(/ua_oauth_state=([^;]+)/);
   const cookieState = stateMatch ? decodeURIComponent(stateMatch[1]) : '';
+
   const validSigned = await verifySignedState(state, env.SESSION_SECRET);
   const validCookie = Boolean(cookieState && state && cookieState === state);
 
   if (!validSigned && !validCookie) {
-    return new Response('Invalid OAuth state', { status: 400 });
+    return Response.json(
+      {
+        error: 'Invalid OAuth state',
+        hasStateParam: Boolean(state),
+        stateHasDot: Boolean(state && state.includes('.')),
+        hasCookieState: Boolean(cookieState),
+        cookieMatchesState: Boolean(cookieState && state && cookieState === state),
+        hasSessionSecret: Boolean(env.SESSION_SECRET)
+      },
+      { status: 400 }
+    );
   }
 
-  const redirectUri = env.GOOGLE_REDIRECT_URI || `${url.origin}/api/auth/google/callback`;
+  const redirectUri =
+    env.GOOGLE_REDIRECT_URI || `${url.origin}/api/auth/google/callback`;
 
   const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -69,14 +103,16 @@ export async function onRequestGet({ request, env }) {
   const accessToken = tokenData.access_token;
 
   let profile = { name: 'Google User', email: '' };
-  try {
-    const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-      headers: { Authorization: `Bearer ${accessToken}` }
-    });
-    if (userRes.ok) {
-      profile = await userRes.json();
-    }
-  } catch (_) {}
+  if (accessToken) {
+    try {
+      const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      if (userRes.ok) {
+        profile = await userRes.json();
+      }
+    } catch (_) {}
+  }
 
   const headers = new Headers();
   if (accessToken) {
@@ -85,7 +121,10 @@ export async function onRequestGet({ request, env }) {
       `google_access_token=${encodeURIComponent(accessToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3500`
     );
   }
-  headers.append('Set-Cookie', 'ua_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+  headers.append(
+    'Set-Cookie',
+    'ua_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'
+  );
   headers.set('Content-Type', 'text/html; charset=utf-8');
 
   const safeUser = JSON.stringify({
