@@ -364,9 +364,10 @@
       }
       document.getElementById('unit-title').value = p.name;
       const courseList = (data.courses || []).map(c => c.name).join('\n');
-      const text = courseList || data.rawText || data.content || data.message || `${p.name} — חומר לימוד`;
+      const text = data.rawText || courseList || data.content || data.message || `${p.name} — חומר לימוד`;
       document.getElementById('unit-content').value = text;
-      statusEl.textContent = `החומר מ-${p.name} מוכן.`;
+      state.activeContent = text;
+      statusEl.textContent = data.missingPermissions ? 'חלק מהנתונים חסרים. התחבר שוב וסמן את כל ההרשאות.' : `החומר מ-${p.name} מוכן.`;
     }
 
     async function saveAndPractice() {
@@ -384,9 +385,11 @@
         body: JSON.stringify({ title, content, lang: state.lang })
       });
       const data = res.ok ? await res.json() : {};
-      state.questions = Array.isArray(data.questions) && data.questions.length ? data.questions : [
-        { q: `מה הנושא המרכזי ב-${title}?`, options: ['תשובה א', 'תשובה ב', 'תשובה ג', 'תשובה ד'], correct: 0, explanation: '' }
-      ];
+      if (!data.questions?.length) {
+        document.getElementById('practice-loading').textContent = data.error || 'לא הצלחתי ליצור תרגול.';
+        return;
+      }
+      state.questions = data.questions;
       state.qIdx = 0;
       document.getElementById('practice-loading').style.display = 'none';
       document.getElementById('practice-box').style.display = 'block';
@@ -399,7 +402,7 @@
       document.getElementById('progress-fill').style.width = ((state.qIdx / state.questions.length) * 100) + '%';
       document.getElementById('q-text').textContent = q.q;
       document.getElementById('q-feedback').classList.remove('show');
-      document.getElementById('q-options').innerHTML = q.options.map((o, i) => `<button class="opt" onclick="answerQ(${i})">${o}</button>`).join('');
+      document.getElementById('q-options').innerHTML = q.options.map((o, i) => `<button class="opt" onclick="answerQ(${i})">${esc(o)}</button>`).join('');
     }
     function answerQ(i) {
       if (state.answered) return;
@@ -434,13 +437,35 @@
       } else renderQ();
     }
 
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    async function makeStudyFile() {
+      if (!state.activeContent) return alert('קודם משוך או הדבק חומר לימוד');
+      const res = await fetch(`${BACKEND_BASE}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ question: 'צור דף סיכום ללמידה: מושגים, הסברים, מטלות פתוחות ושאלות לחזרה.', content: state.activeContent, lang: state.lang })
+      });
+      const data = res.ok ? await res.json() : {};
+      if (!data.reply || data.error) return alert(data.error || 'שגיאה ביצירת הקובץ');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([data.reply], { type: 'text/markdown;charset=utf-8' }));
+      a.download = 'study-summary.md';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    document.getElementById('agent-log').insertAdjacentHTML('afterend',
+      '<button type="button" class="btn btn-ghost" onclick="makeStudyFile()">צור קובץ סיכום</button>');
+
     async function sendChat() {
       const inp = document.getElementById('chat-input');
       const txt = inp.value.trim();
       if (!txt) return;
       inp.value = '';
       const log = document.getElementById('chat-log');
-      log.innerHTML += `<div class="bubble user">${txt}</div>`;
+      log.innerHTML += `<div class="bubble user">${esc(txt)}</div>`;
       const id = 'ai_' + Date.now();
       log.innerHTML += `<div class="bubble ai" id="${id}">חושב...</div>`;
       const res = await fetch(`${BACKEND_BASE}/chat`, {
