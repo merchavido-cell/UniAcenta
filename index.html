@@ -358,12 +358,13 @@
         body: JSON.stringify({ provider: p.provider, name: p.name, url: p.url, lang: state.lang })
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      if (!res.ok || data.ok === false) {
         statusEl.textContent = data.error || `שגיאה במשיכה מ-${p.name}.`;
         return;
       }
       document.getElementById('unit-title').value = p.name;
-      const text = data.rawText || data.content || data.message || `${p.name} — חומר לימוד`;
+      const courseList = (data.courses || []).map(c => c.name).join('\n');
+      const text = courseList || data.rawText || data.content || data.message || `${p.name} — חומר לימוד`;
       document.getElementById('unit-content').value = text;
       statusEl.textContent = `החומר מ-${p.name} מוכן.`;
     }
@@ -463,6 +464,9 @@
     }
 
     window.addEventListener('message', (e) => {
+      if (e.data && e.data.type === 'UA_AUTH_MISSING_SCOPE') {
+        document.getElementById('sync-status').textContent = 'לא אושרה גישה ל-Classroom. התחבר שוב וסמן את כל התיבות.';
+      }
       if (e.data && (e.data.type === 'UA_AUTH_OK' || e.data.type === 'SA_AUTH_OK')) {
         state.user = e.data.user || { name: 'Google' };
         updateAccountUI();
