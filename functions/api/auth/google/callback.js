@@ -62,7 +62,6 @@ export async function onRequestGet({ request, env }) {
   const stateMatch = cookieHeader.match(/ua_oauth_state=([^;]+)/);
   const cookieState = stateMatch ? decodeURIComponent(stateMatch[1]) : '';
 
-  // אם נשלח state או נשמרה עוגייה — נאמת; אם שניהם חסרים לגמרי, נאפשר רק כשיש code
   if (state || cookieState) {
     const validSigned = await verifySignedState(state, env.SESSION_SECRET);
     const validCookie = Boolean(cookieState && state && cookieState === state);
@@ -94,7 +93,7 @@ export async function onRequestGet({ request, env }) {
   const tokenData = await tokenRes.json();
   const accessToken = tokenData.access_token;
 
-  let profile = { name: 'Google User', email: '' };
+  let profile = { id: '', name: 'Google User', email: '' };
   if (accessToken) {
     try {
       const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
@@ -104,6 +103,23 @@ export async function onRequestGet({ request, env }) {
         profile = await userRes.json();
       }
     } catch (_) {}
+  }
+
+  if (env.USERS_KV && profile.email) {
+    const key = `user:${profile.email.toLowerCase()}`;
+    const existingRaw = await env.USERS_KV.get(key);
+    const existing = existingRaw ? JSON.parse(existingRaw) : {};
+    await env.USERS_KV.put(
+      key,
+      JSON.stringify({
+        ...existing,
+        email: profile.email,
+        name: profile.name || existing.name || 'Google User',
+        googleId: profile.id || existing.googleId || '',
+        provider: existing.provider || 'google',
+        updatedAt: new Date().toISOString()
+      })
+    );
   }
 
   const headers = new Headers();
